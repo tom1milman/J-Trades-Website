@@ -1,9 +1,8 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 
-// Hosted on GitHub Pages as a project site: tom1milman.github.io/J-Trades-Website
-// If a custom domain is added later: site = 'https://your-domain', base = '/'
+// Hosted on GitHub Pages with the custom domain jewtrades.com (served from the root).
 export default defineConfig({
-  site: 'https://tom1milman.github.io',
-  base: '/J-Trades-Website',
+  site: 'https://jewtrades.com',
+  base: '/',
 });
