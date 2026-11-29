@@ -5,6 +5,7 @@ import '@fontsource-variable/jetbrains-mono';
 import '@fontsource/frank-ruhl-libre/500.css';
 import '../styles/global.css';
 import Starfield from '../components/Starfield.astro';
+import SecretStar from '../components/SecretStar.astro';
 
 interface Props {
   title: string;
@@ -32,6 +33,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
   <body>
     <Starfield />
     <slot />
+    <SecretStar />
     <div class="toast" role="status" aria-live="polite"></div>
     <script>
       import '../scripts/interactions';

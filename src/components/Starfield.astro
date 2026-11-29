@@ -20,6 +20,7 @@
       var(--bg);
   }
   .space__stars { display: block; width: 100%; height: 100%; }
+  :global(html.secret-hover) { cursor: pointer; }
 </style>
 
 <script>
@@ -37,6 +38,20 @@
     let stars: Star[] = [];
     const meteors: Meteor[] = [];
     let nextMeteor = 0;
+
+    // Easter egg: a few special stars (tiny Stars of David) that open a modal when clicked.
+    // fx/fy are viewport fractions; on wide screens they sit in the side gutters,
+    // on phones they peek out between cards as you scroll.
+    type Secret = { fx: number; fy: number; x: number; y: number; hover: boolean; glow: number; phase: number };
+    const secrets: Secret[] = [
+      { fx: 0.06, fy: 0.42 },
+      { fx: 0.94, fy: 0.68 },
+      { fx: 0.5, fy: 0.9 },
+    ].map((p, i) => ({ ...p, x: 0, y: 0, hover: false, glow: 0, phase: i * 2.1 }));
+    // Debug: add ?star to the URL to make the secret stars big and red.
+    const debugStar = new URLSearchParams(location.search).has('star');
+    // Clicks on these never count as hitting the star (it's behind them).
+    const BLOCKERS = 'a, button, input, article, header, footer, dialog, img, p, h1, h2, h3, .ticker, .card';
 
     // Mostly blue stars, from deep flag blue to pale ice blue
     const COLORS = ['76,141,255', '76,141,255', '110,165,255', '140,185,255', '40,110,255', '180,210,255'];
@@ -62,7 +77,72 @@
           color: COLORS[Math.floor(Math.random() * COLORS.length)],
         };
       });
+      for (const s of secrets) {
+        s.x = Math.min(w - 30, Math.max(30, Math.round(w * s.fx)));
+        s.y = Math.round(h * s.fy);
+      }
       if (reducedMotion) draw(0);
+    }
+
+    /** The secret star under the pointer, if any (and not covered by content). */
+    function hitSecret(e: MouseEvent | PointerEvent): Secret | undefined {
+      const target = e.target as Element | null;
+      if (!target || target.closest(BLOCKERS)) return undefined;
+      const touch = 'pointerType' in e && e.pointerType === 'touch';
+      const radius = touch ? 22 : 14;
+      return secrets.find((s) => Math.hypot(e.clientX - s.x, e.clientY - s.y) <= radius);
+    }
+
+    document.addEventListener('pointermove', (e) => {
+      const hit = e.pointerType === 'mouse' ? hitSecret(e) : undefined;
+      let changed = false;
+      for (const s of secrets) {
+        const hover = s === hit;
+        if (hover !== s.hover) {
+          s.hover = hover;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      document.documentElement.classList.toggle('secret-hover', !!hit);
+      if (reducedMotion) draw(0);
+    });
+
+    document.addEventListener('click', (e) => {
+      const hit = hitSecret(e);
+      if (!hit) return;
+      window.dispatchEvent(new CustomEvent('secret-star', { detail: secrets.indexOf(hit) }));
+    });
+
+    function drawSecret(secret: Secret, time: number) {
+      const target = secret.hover ? 1 : 0;
+      secret.glow += (target - secret.glow) * (reducedMotion ? 1 : 0.15);
+      const pulse = reducedMotion ? 1 : 0.8 + 0.2 * Math.sin(time * 1.3 + secret.phase);
+      const r = (2.6 + secret.glow * 1.8) * (debugStar ? 3 : 1);
+      const c = ctx!;
+      c.save();
+      c.translate(secret.x, secret.y);
+      c.rotate(reducedMotion ? 0 : time * 0.15 + secret.phase);
+      // halo
+      c.globalAlpha = (0.05 + secret.glow * 0.25) * pulse;
+      c.fillStyle = debugStar ? 'rgb(255,40,40)' : 'rgb(180,210,255)';
+      c.beginPath();
+      c.arc(0, 0, r * 3.2, 0, Math.PI * 2);
+      c.fill();
+      // two triangles
+      c.globalAlpha = (0.45 + secret.glow * 0.5) * pulse;
+      c.fillStyle = debugStar ? 'rgb(255,80,80)' : 'rgb(190,215,255)';
+      for (const flip of [1, -1]) {
+        c.beginPath();
+        for (let i = 0; i < 3; i++) {
+          const a = -Math.PI / 2 + (i * Math.PI * 2) / 3;
+          c.lineTo(Math.cos(a) * r, Math.sin(a) * r * flip);
+        }
+        c.closePath();
+        c.fill();
+      }
+      c.restore();
+      c.globalAlpha = 1;
     }
 
     function spawnMeteor() {
@@ -100,6 +180,7 @@
         }
       }
       ctx!.globalAlpha = 1;
+      for (const s of secrets) drawSecret(s, time);
     }
 
     function drawMeteors(dt: number) {
