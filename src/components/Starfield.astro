@@ -43,11 +43,12 @@
     // fx/fy are viewport fractions; on wide screens they sit in the side gutters,
     // on phones they peek out between cards as you scroll.
     type Secret = { fx: number; fy: number; x: number; y: number; hover: boolean; glow: number; phase: number };
-    const secrets: Secret[] = [
+    const SECRET_STARS_ENABLED = false;
+    const secrets: Secret[] = (SECRET_STARS_ENABLED ? [
       { fx: 0.06, fy: 0.42 },
       { fx: 0.94, fy: 0.68 },
       { fx: 0.5, fy: 0.9 },
-    ].map((p, i) => ({ ...p, x: 0, y: 0, hover: false, glow: 0, phase: i * 2.1 }));
+    ] : []).map((p, i) => ({ ...p, x: 0, y: 0, hover: false, glow: 0, phase: i * 2.1 }));
     // Debug: add ?star to the URL to make the secret stars big and red.
     const debugStar = new URLSearchParams(location.search).has('star');
     // Clicks on these never count as hitting the star (it's behind them).
