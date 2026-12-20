@@ -1,26 +1,47 @@
 ---
 import FirmCard from './FirmCard.astro';
 import FirmCardSmall from './FirmCardSmall.astro';
-import { firms } from '../data/firms';
+import { firms, markets } from '../data/firms';
 
 const bigFirms = firms.filter((f) => f.size === 'big');
 const smallFirms = firms.filter((f) => f.size === 'small');
+const defaultMarket = markets[0].id;
+const countFor = (id: string) => firms.filter((f) => f.market === id).length;
 ---
 
 <section class="links" id="firms" aria-label="Partner firms">
   <div class="container links__inner">
+    <div class="tabs reveal" role="tablist" aria-label="Firm type">
+      {markets.map((m) => (
+        <button
+          class="tabs__btn"
+          type="button"
+          role="tab"
+          id={`tab-${m.id}`}
+          aria-controls="firms-panel"
+          aria-selected={m.id === defaultMarket ? 'true' : 'false'}
+          data-market={m.id}
+        >
+          {m.label}
+          <span class="tabs__count">{countFor(m.id)}</span>
+        </button>
+      ))}
+    </div>
+
+    <div id="firms-panel" role="tabpanel" aria-labelledby={`tab-${defaultMarket}`}>
     <div class="grid" data-shuffle>
-      {bigFirms.map((firm) => <div class="reveal grid__item"><FirmCard firm={firm} /></div>)}
+      {bigFirms.map((firm) => <div class="reveal grid__item" data-market={firm.market} hidden={firm.market !== defaultMarket}><FirmCard firm={firm} /></div>)}
     </div>
 
     {smallFirms.length > 0 && (
-      <div class="more">
+      <div class="more" hidden={!smallFirms.some((f) => f.market === defaultMarket)}>
         <p class="more__title reveal"><span class="up">//</span> More firms</p>
         <div class="grid grid--small" data-shuffle>
-          {smallFirms.map((firm) => <div class="reveal grid__item"><FirmCardSmall firm={firm} /></div>)}
+          {smallFirms.map((firm) => <div class="reveal grid__item" data-market={firm.market} hidden={firm.market !== defaultMarket}><FirmCardSmall firm={firm} /></div>)}
         </div>
       </div>
     )}
+    </div>
 
     <script is:inline>
       (() => {
@@ -32,6 +53,38 @@ const smallFirms = firms.filter((f) => f.size === 'small');
           }
           grid.append(...items);
         });
+
+        // Futures / Perps tabs
+        const section = document.getElementById('firms');
+        const tabs = Array.from(section.querySelectorAll('.tabs__btn'));
+        const panel = document.getElementById('firms-panel');
+        const select = (tab) => {
+          const market = tab.dataset.market;
+          tabs.forEach((t) => t.setAttribute('aria-selected', String(t === tab)));
+          panel.setAttribute('aria-labelledby', tab.id);
+          panel.querySelectorAll('.grid__item').forEach((item) => {
+            const show = item.dataset.market === market;
+            item.hidden = !show;
+            if (show) {
+              // Replay the reveal animation for cards coming into view.
+              item.classList.remove('is-in');
+              item.style.setProperty('--delay', '0s');
+              requestAnimationFrame(() => requestAnimationFrame(() => item.classList.add('is-in')));
+            }
+          });
+          panel.querySelectorAll('.more').forEach((more) => {
+            more.hidden = !more.querySelector('.grid__item:not([hidden])');
+          });
+        };
+        tabs.forEach((tab, i) => {
+          tab.addEventListener('click', () => select(tab));
+          tab.addEventListener('keydown', (e) => {
+            if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+            const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+            next.focus();
+            select(next);
+          });
+        });
       })();
     </script>
   </div>
@@ -41,7 +94,7 @@ const smallFirms = firms.filter((f) => f.size === 'small');
   .links {
     position: relative;
     isolation: isolate;
-    padding-block: clamp(2rem, 6vw, 3.5rem);
+    padding-block: clamp(1rem, 3vw, 1.75rem);
   }
   .links__inner { max-width: 960px; }
   .grid {
@@ -51,6 +104,61 @@ const smallFirms = firms.filter((f) => f.size === 'small');
   }
   @media (min-width: 640px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .grid__item { display: grid; min-width: 0; }
+  .grid__item[hidden], .more[hidden] { display: none; }
+  /* A tab with a single card: center it instead of leaving it in the left column */
+  @media (min-width: 640px) {
+    .grid:not(:has(> .grid__item:not([hidden]) ~ .grid__item:not([hidden]))) {
+      grid-template-columns: minmax(0, calc((100% - 1.5rem) / 2));
+      justify-content: center;
+    }
+  }
+
+  .tabs {
+    display: flex;
+    width: fit-content;
+    margin: 0 auto 1.75rem;
+    padding: 0.3rem;
+    gap: 0.25rem;
+    border-radius: 999px;
+    background: rgba(13, 24, 56, 0.35);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+  .tabs__btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 1.25rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+  }
+  .tabs__btn:hover { color: var(--text); }
+  .tabs__btn[aria-selected='true'] {
+    background: var(--primary);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 18px -4px var(--glow);
+  }
+  .tabs__btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tabs__count {
+    min-width: 1.5em;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    letter-spacing: 0;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.1);
+  }
 
   .more { margin-top: clamp(2.25rem, 5vw, 3rem); }
   .more__title {
