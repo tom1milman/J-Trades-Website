@@ -1,6 +1,6 @@
 ---
 // Seasonal: a light snowfall drifting over the page that slowly piles up into
-// a drift along the bottom of the screen. Purely decorative, ignores clicks,
+// a drift along the bottom of the screen and on top of the firm cards. Purely decorative, ignores clicks,
 // and turns itself off for reduced-motion users.
 // To remove after the holidays, delete <Snow /> from Base.astro.
 ---
@@ -14,6 +14,12 @@
     width: 100%;
     height: 100%;
     z-index: 60;
+    pointer-events: none;
+  }
+  /* Created in the script below, one per firm card */
+  :global(.card-snow) {
+    position: absolute;
+    left: -1px;
     pointer-events: none;
   }
 </style>
@@ -59,7 +65,7 @@
       canvas!.height = Math.round(h * dpr);
       ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
       // Sparse: roughly one flake per 22,000 px², capped.
-      const count = Math.min(100,Math.round((w * h) / 22000));
+      const count = Math.min(100, Math.round((w * h) / 22000));
       flakes = Array.from({ length: count }, () => makeFlake(true));
 
       // Keep the snow that has already fallen: resample it to the new width.
@@ -75,59 +81,148 @@
       }
     }
 
-    function land(x: number, r: number) {
+    /** Add a landed flake to a heightmap; x is in px from the heightmap's left edge. */
+    function land(p: Float32Array, x: number, r: number, area: number, capAt: (i: number) => number) {
       const c = Math.round(x / CELL);
-      let total = 0;
-      for (let d = -SPREAD; d <= SPREAD; d++) total += SPREAD + 1 - Math.abs(d);
-      const amount = (PILE_PER_FLAKE * (r / 1.7)) / CELL / total;
+      const total = (SPREAD + 1) ** 2; // sum of the triangular weights below
+      const amount = (area * (r / 1.7)) / CELL / total;
       for (let d = -SPREAD; d <= SPREAD; d++) {
         const i = c + d;
-        if (i < 0 || i >= pile.length) continue;
-        pile[i] = Math.min(maxPile, pile[i] + amount * (SPREAD + 1 - Math.abs(d)));
+        if (i < 0 || i >= p.length) continue;
+        p[i] = Math.min(capAt(i), p[i] + amount * (SPREAD + 1 - Math.abs(d)));
       }
     }
 
     // Let steep spots slide sideways so the pile forms soft drifts, not spikes.
-    function settle() {
+    function settle(p: Float32Array) {
       for (let pass = 0; pass < 2; pass++) {
-        for (let i = 0; i < pile.length - 1; i++) {
-          const diff = pile[i] - pile[i + 1];
+        for (let i = 0; i < p.length - 1; i++) {
+          const diff = p[i] - p[i + 1];
           if (Math.abs(diff) > SLOPE) {
             const move = (diff - Math.sign(diff) * SLOPE) * 0.25;
-            pile[i] -= move;
-            pile[i + 1] += move;
+            p[i] -= move;
+            p[i + 1] += move;
           }
         }
       }
     }
 
-    function pileAt(x: number) {
-      const i = Math.max(0, Math.min(pile.length - 1, Math.round(x / CELL)));
-      return pile[i];
+    function heightAt(p: Float32Array, x: number) {
+      return p[Math.max(0, Math.min(p.length - 1, Math.round(x / CELL)))];
     }
 
-    function drawPile() {
+    /** Fill the snow between the ground line (baseAt) and the heightmap's surface. */
+    function drawSnow(c: CanvasRenderingContext2D, p: Float32Array, width: number, baseAt: (x: number) => number) {
       let top = 0;
-      for (let i = 0; i < pile.length; i++) top = Math.max(top, pile[i]);
+      for (let i = 0; i < p.length; i++) top = Math.max(top, p[i]);
       if (top < 0.5) return;
-      const c = ctx!;
-      const grad = c.createLinearGradient(0, h - top, 0, h);
+      const ground = baseAt(width / 2);
+      const grad = c.createLinearGradient(0, ground - top, 0, ground);
       grad.addColorStop(0, 'rgba(240,246,255,0.92)');
       grad.addColorStop(1, 'rgba(200,218,255,0.85)');
       c.fillStyle = grad;
+      const xAt = (i: number) => Math.min(width, i * CELL);
+      const yAt = (i: number) => baseAt(xAt(i)) - p[i];
+      const end = p.length - 1;
       c.beginPath();
-      c.moveTo(0, h);
-      c.lineTo(0, h - pile[0]);
+      c.moveTo(0, yAt(0));
       // Smooth the surface with midpoint quadratic curves.
-      for (let i = 1; i < pile.length; i++) {
-        const x0 = (i - 1) * CELL;
-        const x1 = i * CELL;
-        c.quadraticCurveTo(x0, h - pile[i - 1], (x0 + x1) / 2, h - (pile[i - 1] + pile[i]) / 2);
+      for (let i = 1; i <= end; i++) {
+        c.quadraticCurveTo(xAt(i - 1), yAt(i - 1), (xAt(i - 1) + xAt(i)) / 2, (yAt(i - 1) + yAt(i)) / 2);
       }
-      c.lineTo(w, h - pile[pile.length - 1]);
-      c.lineTo(w, h);
+      c.lineTo(width, yAt(end));
+      for (let i = end; i >= 0; i--) c.lineTo(xAt(i), baseAt(xAt(i)));
       c.closePath();
       c.fill();
+    }
+
+    /* ---------- Snow on the firm cards ---------- */
+
+    // Each card owns a small canvas on its top edge, so its snow scrolls and tilts with it.
+    const CARD_CATCH = 0.5; // chance a flake lands on a card instead of drifting past in front
+    const CARD_PER_FLAKE = 70; // px² of snow each landed flake adds to a card
+    const CARD_MAX_BIG = 12; // deepest snow on the big cards, px
+    const CARD_MAX_SMALL = 7; // ...and on the small ones
+    const NAV_SPACE = 70; // flakes don't land on cards scrolled under the navbar
+
+    class CardSnow {
+      canvas = document.createElement('canvas');
+      ctx = this.canvas.getContext('2d')!;
+      pile = new Float32Array(0);
+      width = 0;
+      radius = 0;
+      max: number;
+
+      constructor(public card: HTMLElement) {
+        this.max = card.classList.contains('card') ? CARD_MAX_BIG : CARD_MAX_SMALL;
+        this.canvas.className = 'card-snow';
+        this.canvas.setAttribute('aria-hidden', 'true');
+        card.append(this.canvas);
+        new ResizeObserver(() => this.resize()).observe(card);
+      }
+
+      // No snow on the outermost curve of the corners, then ramp up to full depth.
+      cap = (i: number) => {
+        const edge = Math.min(i * CELL, this.width - i * CELL) - this.radius * 0.35;
+        const t = Math.max(0, Math.min(1, edge / 30));
+        return this.max * Math.sin((t * Math.PI) / 2);
+      };
+
+      // The card's top edge, following its rounded corners.
+      base = (x: number) => {
+        const r = this.radius;
+        const inset = Math.max(0, r - Math.min(x, this.width - x));
+        return this.max + 2 + r - Math.sqrt(Math.max(0, r * r - inset * inset));
+      };
+
+      resize() {
+        const width = this.card.offsetWidth;
+        if (!width || width === this.width) return; // hidden tab, or height-only change
+        this.width = width;
+        this.radius = parseFloat(getComputedStyle(this.card).borderTopLeftRadius) || 0;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const height = this.max + 2 + this.radius;
+        this.canvas.width = Math.round(width * dpr);
+        this.canvas.height = Math.round(height * dpr);
+        this.canvas.style.width = `${width}px`;
+        this.canvas.style.height = `${height}px`;
+        this.canvas.style.top = `${-(this.max + 2) - 1}px`; // the extra 1px is the card's border
+        this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const old = this.pile;
+        this.pile = new Float32Array(Math.ceil(width / CELL) + 1);
+        if (old.length) this.pile.forEach((_, i) => {
+          this.pile[i] = Math.min(this.cap(i), old[Math.round((i / (this.pile.length - 1)) * (old.length - 1))]);
+        });
+        this.draw();
+      }
+
+      add(x: number, r: number) {
+        land(this.pile, x, r, CARD_PER_FLAKE, this.cap);
+        settle(this.pile);
+        for (let i = 0; i < this.pile.length; i++) this.pile[i] = Math.min(this.pile[i], this.cap(i));
+        this.draw();
+      }
+
+      draw() {
+        this.ctx.clearRect(0, 0, this.width, this.max + 2 + this.radius);
+        drawSnow(this.ctx, this.pile, this.width, this.base);
+      }
+    }
+
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('#firms .card, #firms .mini'), (el) => new CardSnow(el));
+
+    /** Land the flake if it just crossed a card's snow line. */
+    function landOnCard(ledges: { card: CardSnow; rect: DOMRect }[], x: number, y: number, prevY: number, r: number) {
+      for (const { card, rect } of ledges) {
+        const local = x - rect.left;
+        if (local < card.radius || local > rect.width - card.radius) continue;
+        const surface = rect.top - heightAt(card.pile, local);
+        if (prevY >= surface || y < surface) continue;
+        if (Math.random() > CARD_CATCH) return false;
+        card.add(local, r);
+        return true;
+      }
+      return false;
     }
 
     resize();
@@ -144,12 +239,20 @@
       const time = now / 1000;
       ctx!.clearRect(0, 0, w, h);
       ctx!.fillStyle = 'rgb(235,242,255)';
+      const ledges = cards
+        .map((card) => ({ card, rect: card.card.getBoundingClientRect() }))
+        .filter(({ rect }) => rect.width > 0 && rect.top > NAV_SPACE && rect.top < h);
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
+        const prevY = f.y;
         f.y += f.vy * dt;
         const x = f.x + Math.sin(time * 0.6 + f.phase) * f.sway;
-        if (f.y + f.r >= h - pileAt(x)) {
-          if (x >= 0 && x <= w) land(x, f.r);
+        if (landOnCard(ledges, x, f.y, prevY, f.r)) {
+          flakes[i] = makeFlake(false);
+          continue;
+        }
+        if (f.y + f.r >= h - heightAt(pile, x)) {
+          if (x >= 0 && x <= w) land(pile, x, f.r, PILE_PER_FLAKE, () => maxPile);
           flakes[i] = makeFlake(false);
           continue;
         }
@@ -159,8 +262,8 @@
         ctx!.fill();
       }
       ctx!.globalAlpha = 1;
-      settle();
-      drawPile();
+      settle(pile);
+      drawSnow(ctx!, pile, w, () => h);
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
